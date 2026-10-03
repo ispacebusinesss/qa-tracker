@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Station QA Tracker</title>
+<style>
+  :root { --bg-warning: #fff8e1; --surface-1: #f5f5f5; --surface-2: #fff; --border: #e5e5e5; --border-strong: #ccc; --fill-primary: #1a1a1a; --on-primary: #fff; --radius: 8px; --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  * { box-sizing: border-box; }
+  body { font-family: var(--font-sans); margin: 0; padding: 16px; background: #fafafa; color: #1a1a1a; max-width: 720px; margin-left: auto; margin-right: auto; }
+  .muted { color: #777; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<style>
+  #app { font-family: var(--font-sans, sans-serif); }
+  .btn { border: 0.5px solid var(--border-strong, #ccc); background: transparent; border-radius: var(--radius, 8px); padding: 8px 14px; cursor: pointer; font-size: 14px; }
+  .btn:hover { background: var(--surface-1, #f5f5f5); }
+  .btn:active { transform: scale(0.98); }
+  .btn-primary { background: var(--fill-primary, #1a1a1a); color: var(--on-primary, #fff); border: none; }
+  input, select { border: 0.5px solid var(--border-strong, #ccc); border-radius: var(--radius, 8px); padding: 8px 10px; font-size: 14px; width: 100%; box-sizing: border-box; }
+  .card { background: var(--surface-2, #fff); border: 0.5px solid var(--border, #e5e5e5); border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 12px; }
+  .pill { display: inline-block; font-size: 12px; padding: 3px 10px; border-radius: 20px; font-weight: 500; }
+  .pill-ok { background: var(--bg-success, #e6f4ea); color: var(--text-success, #1e7e34); }
+  .pill-issue { background: var(--bg-danger, #fdecea); color: var(--text-danger, #c0392b); }
+  .pill-pending { background: var(--bg-warning, #fff8e1); color: var(--text-warning, #8a6d1a); }
+  .muted { color: var(--text-secondary, #666); font-size: 13px; }
+</style>
+<script>
+(function() {
+  const root = document.getElementById('app');
+  let state = { powerStations: [], stations: [], view: 'dashboard', selectedStation: null };
+  const uid = () => Math.random().toString(36).slice(2, 9);
+  const today = () => new Date().toISOString().slice(0, 10);
+
+  const DEFAULT_CHECKLIST = ['Camera calibration', 'Sensor wiring', 'Sensor function check', 'Misc station check'];
+
+  async function load() {
+    try {
+      const r = await window.storage.get('qa-tracker-state');
+      if (r && r.value) state = JSON.parse(r.value);
+    } catch (e) {
+      try {
+        const ls = localStorage.getItem('qa-tracker-state');
+        if (ls) state = JSON.parse(ls);
+      } catch (e2) {}
+    }
+    if (!state.view) state.view = 'dashboard';
+    if (!state.checkins) state.checkins = [];
+    handleQrParams();
+    render();
+  }
+
+  async function save() {
+    try { await window.storage.set('qa-tracker-state', JSON.stringify(state)); } catch (e) {}
+    try { localStorage.setItem('qa-tracker-state', JSON.stringify(state)); } catch (e2) {}
+  }
+
+  // --- QR station check-in ---
+  // QR codes point at this page with ?station=A1&ps=Zone%201&floor=2
+  function handleQrParams() {
+    const qs = new URLSearchParams(window.location.search);
+    const stationName = (qs.get('station') || '').trim();
+    if (!stationName) return;
+    const psName = (qs.get('ps') || '').trim() || 'QR Stations';
+    const floor = (qs.get('floor') || '').trim() || 'field';
+    let st = state.stations.find(s => s.name.toLowerCase() === stationName.toLowerCase());
+    if (!st) {
+      let ps = state.powerStations.find(p => p.name.toLowerCase() === psName.toLowerCase());
+      if (!ps) { ps = { id: uid(), name: psName, floor }; state.powerStations.push(ps); }
+      st = { id: uid(), name: stationName, powerStationId: ps.id,
+             checklist: DEFAULT_CHECKLIST.map(item => ({ item, done: false })),
+             logs: [], status: 'pending', lastCheckin: null };
+      state.stations.push(st);
+    }
+    const now = new Date();
+    st.lastCheckin = now.toISOString();
+    state.checkins.unshift({ id: uid(), stationId: st.id, stationName: st.name,
+      date: today(), time: now.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) });
+    state.selectedStation = st.id;
+    state.view = 'station';
+    save();
+    try { history.replaceState(null, '', window.location.pathname); } catch (e) {}
+  }
+
+  function addPowerStation(name, floor) {
+    state.powerStations.push({ id: uid(), name, floor });
+    save(); render();
+  }
+
+  function addStation(name, powerStationId) {
+    state.stations.push({
+      id: uid(), name, powerStationId,
+      checklist: DEFAULT_CHECKLIST.map(item => ({ item, done: false })),
+      logs: [], status: 'pending', lastCheckin: null
+    });
+    save(); render();
+  }
+
+  function toggleChecklistItem(stationId, idx) {
+    const st = state.stations.find(s => s.id === stationId);
+    st.checklist[idx].done = !st.checklist[idx].done;
+    const allDone = st.checklist.every(c => c.done);
+    st.status = allDone ? 'ok' : (st.status === 'issue' ? 'issue' : 'pending');
+    save(); render();
+  }
+
+  function setStatus(stationId, status) {
+    const st = state.stations.find(s => s.id === stationId);
+    st.status = status;
+    save(); render();
+  }
+
+  function deleteStation(stationId) {
+    state.stations = state.stations.filter(s => s.id !== stationId);
+    if (state.selectedStation === stationId) { state.selectedStation = null; state.view = 'dashboard'; }
+    save(); render();
+  }
+
+  function deletePowerStation(psId) {
+    state.stations = state.stations.filter(s => s.powerStationId !== psId);
+    state.powerStations = state.powerStations.filter(p => p.id !== psId);
+    save(); render();
+  }
+
+  function addLog(stationId, note, type) {
+    const st = state.stations.find(s => s.id === stationId);
+    st.logs.unshift({ date: today(), note, type, id: uid() });
+    save(); render();
+  }
+
+  function statusPill(status) {
+    if (status === 'ok') return '<span class="pill pill-ok">ok</span>';
+    if (status === 'issue') return '<span class="pill pill-issue">issue</span>';
+    return '<span class="pill pill-pending">pending</span>';
+  }
+
+  function escapeHtml(s) {
+    const d = document.createElement('div'); d.textContent = s; return d.innerHTML;
+  }
+
+  function render() {
+    if (state.view === 'dashboard') renderDashboard();
+    else if (state.view === 'station') renderStation();
+  }
+
+  function renderDashboard() {
+    const groups = {};
+    state.powerStations.forEach(ps => { groups[ps.id] = { ps, stations: [] }; });
+    state.stations.forEach(st => { if (groups[st.powerStationId]) groups[st.powerStationId].stations.push(st); });
+
+    const totalStations = state.stations.length;
+    const okCount = state.stations.filter(s => s.status === 'ok').length;
+    const issueCount = state.stations.filter(s => s.status === 'issue').length;
+
+    // Find the power station most in need of attention: untouched stations first, then most issues/pending
+    let needsAttention = null;
+    Object.values(groups).forEach(g => {
+      if (g.stations.length === 0) return;
+      const untouched = g.stations.filter(s => s.checklist.every(c => !c.done) && s.status !== 'ok').length;
+      const flagged = g.stations.filter(s => s.status === 'issue' || s.status === 'pending').length;
+      const score = untouched * 2 + flagged;
+      if (score > 0 && (!needsAttention || score > needsAttention.score)) {
+        needsAttention = { ps: g.ps, untouched, flagged, score };
+      }
+    });
+
+    let html = '<h2 class="sr-only">Station QA tracker dashboard grouped by power station</h2>';
+
+    if (needsAttention) {
+      html += `<div class="card" style="background:var(--bg-warning,#fff8e1); border-color:transparent;">
+        <div style="font-weight:500; font-size:14px; margin-bottom:2px;">⚡ Next up: ${escapeHtml(needsAttention.ps.name)} (floor ${escapeHtml(needsAttention.ps.floor)})</div>
+        <div class="muted">${needsAttention.untouched} untouched · ${needsAttention.flagged} pending or flagged station${needsAttention.flagged === 1 ? '' : 's'}</div>
+      </div>`;
+    }
+
+
+    const todayCheckins = (state.checkins || []).filter(c => c.date === today());
+    if (todayCheckins.length) {
+      html += `<div class="card" style="background:#fff3e0; border:1px solid #ffb74d;">
+        <div style="font-weight:600; font-size:12px; color:#e65100; letter-spacing:0.5px; margin-bottom:6px;">QR CHECK-IN LOG (TODAY)</div>
+        ${todayCheckins.map(c => `<div style="font-size:13px; padding:2px 0;">${escapeHtml(c.time)} &mdash; ${escapeHtml(c.stationName)}</div>`).join('')}
+      </div>`;
+    }
+
+    html += `<div style="display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap:12px; margin-bottom:1.5rem;">
+      <div style="background:var(--surface-1,#f5f5f5); border-radius:8px; padding:1rem;">
+        <div class="muted" style="margin-bottom:4px;">Stations</div>
+        <div style="font-size:22px; font-weight:500;">${totalStations}</div>
+      </div>
+      <div style="background:var(--surface-1,#f5f5f5); border-radius:8px; padding:1rem;">
+        <div class="muted" style="margin-bottom:4px;">Ok</div>
+        <div style="font-size:22px; font-weight:500;">${okCount}</div>
+      </div>
+      <div style="background:var(--surface-1,#f5f5f5); border-radius:8px; padding:1rem;">
+        <div class="muted" style="margin-bottom:4px;">Issues</div>
+        <div style="font-size:22px; font-weight:500;">${issueCount}</div>
+      </div>
+    </div>`;
+
+    html += `<div style="display:flex; gap:8px; margin-bottom:1.5rem;">
+      <button class="btn" onclick="app.showAddPS()">+ Power station</button>
+      <button class="btn" onclick="app.showAddStation()">+ Station</button>
+      <button class="btn" onclick="app.loadDemo()">Load sample data</button>
+    </div>`;
+
+    if (state.addingPS) {
+      html += `<div class="card">
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <input id="ps-name" placeholder="Power station name (e.g. PS-3)" />
+          <input id="ps-floor" placeholder="Floor (e.g. 2)" style="max-width:100px;" />
+        </div>
+        <button class="btn btn-primary" onclick="app.submitPS()">Add</button>
+        <button class="btn" onclick="app.cancelAdd()">Cancel</button>
+      </div>`;
+    }
+
+    if (state.addingStation) {
+      const opts = state.powerStations.map(ps => `<option value="${ps.id}">${escapeHtml(ps.name)} (floor ${escapeHtml(ps.floor)})</option>`).join('');
+      html += `<div class="card">
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <input id="st-name" placeholder="Station name (e.g. ST-142)" />
+          <select id="st-ps">${opts || '<option value="">Add a power station first</option>'}</select>
+        </div>
+        <button class="btn btn-primary" onclick="app.submitStation()">Add</button>
+        <button class="btn" onclick="app.cancelAdd()">Cancel</button>
+      </div>`;
+    }
+
+    const psIds = Object.keys(groups);
+    if (psIds.length === 0) {
+      html += `<p class="muted">No power stations yet. Add one to start tracking.</p>`;
+    }
+
+    psIds.forEach(id => {
+      const g = groups[id];
+      html += `<div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div>
+            <div style="font-weight:500; font-size:15px;">${escapeHtml(g.ps.name)}</div>
+            <div class="muted">floor ${escapeHtml(g.ps.floor)} · ${g.stations.length} station${g.stations.length === 1 ? '' : 's'}</div>
+          </div>
+          <button class="btn" onclick="app.deletePS('${g.ps.id}')">Delete</button>
+        </div>`;
+      if (g.stations.length === 0) {
+        html += `<div class="muted">No stations under this power station yet.</div>`;
+      }
+      g.stations.forEach(st => {
+        const doneCount = st.checklist.filter(c => c.done).length;
+        html += `<div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-top:0.5px solid var(--border,#eee);">
+          <div style="cursor:pointer; flex:1;" onclick="app.openStation('${st.id}')">
+            <div style="font-size:14px;">${escapeHtml(st.name)}</div>
+            <div class="muted">${doneCount}/${st.checklist.length} checklist items</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            ${statusPill(st.status)}
+            <button class="btn" onclick="app.deleteStation('${st.id}')">Delete</button>
+          </div>
+        </div>`;
+      });
+      html += `</div>`;
+    });
+
+    root.innerHTML = html;
+  }
+
+  function renderStation() {
+    const st = state.stations.find(s => s.id === state.selectedStation);
+    if (!st) { state.view = 'dashboard'; return render(); }
+    const ps = state.powerStations.find(p => p.id === st.powerStationId);
+
+    let html = `<h2 class="sr-only">Detail view for station ${escapeHtml(st.name)}</h2>`;
+    html += `<button class="btn" style="margin-bottom:12px;" onclick="app.back()">&larr; Back</button>`;
+    if (st.lastCheckin) {
+      const ci = new Date(st.lastCheckin);
+      const isToday = ci.toISOString().slice(0, 10) === today();
+      html += `<div class="card" style="background:#fff3e0; border:1px solid #ffb74d;">
+        <div style="font-size:12px; font-weight:600; color:#e65100; letter-spacing:0.5px;">QR CHECK-IN</div>
+        <div style="font-size:13px; margin-top:2px;">${isToday ? 'Today' : ci.toISOString().slice(0, 10)} at ${ci.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}</div>
+      </div>`;
+    }
+
+    html += `<div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <div>
+          <div style="font-weight:500; font-size:16px;">${escapeHtml(st.name)}</div>
+          <div class="muted">${ps ? escapeHtml(ps.name) + ' · floor ' + escapeHtml(ps.floor) : ''}</div>
+        </div>
+        ${statusPill(st.status)}
+      </div>
+      <div style="display:flex; gap:8px; margin-top:8px;">
+        <button class="btn" onclick="app.mark('${st.id}','ok')">Mark ok</button>
+        <button class="btn" onclick="app.mark('${st.id}','issue')">Mark issue</button>
+        <button class="btn" onclick="app.deleteStation('${st.id}')">Delete station</button>
+      </div>
+    </div>`;
+
+    html += `<div class="card"><div style="font-weight:500; margin-bottom:10px;">Checklist</div>`;
+    st.checklist.forEach((c, idx) => {
+      html += `<label style="display:flex; align-items:center; gap:10px; padding:6px 0; cursor:pointer; font-size:14px;">
+        <input type="checkbox" ${c.done ? 'checked' : ''} onchange="app.toggle('${st.id}',${idx})" style="width:auto;" />
+        <span style="${c.done ? 'color:var(--text-secondary,#888); text-decoration:line-through;' : ''}">${escapeHtml(c.item)}</span>
+      </label>`;
+    });
+    html += `</div>`;
+
+    html += `<div class="card">
+      <div style="font-weight:500; margin-bottom:10px;">Daily log</div>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <input id="log-note" placeholder="What happened today..." />
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:14px;">
+        <button class="btn" onclick="app.log('${st.id}','completed')">Log completed</button>
+        <button class="btn" onclick="app.log('${st.id}','issue')">Log issue</button>
+      </div>`;
+    if (st.logs.length === 0) {
+      html += `<div class="muted">No entries yet.</div>`;
+    }
+    st.logs.forEach(l => {
+      html += `<div style="padding:6px 0; border-top:0.5px solid var(--border,#eee); font-size:13px;">
+        <span class="muted">${l.date}</span> — ${l.type === 'issue' ? '<span class="pill pill-issue" style="margin-right:6px;">issue</span>' : '<span class="pill pill-ok" style="margin-right:6px;">done</span>'}${escapeHtml(l.note)}
+      </div>`;
+    });
+    html += `</div>`;
+
+    root.innerHTML = html;
+  }
+
+  window.app = {
+    showAddPS() { state.addingPS = true; state.addingStation = false; render(); },
+    showAddStation() { state.addingStation = true; state.addingPS = false; render(); },
+    cancelAdd() { state.addingPS = false; state.addingStation = false; render(); },
+    submitPS() {
+      const name = document.getElementById('ps-name').value.trim();
+      const floor = document.getElementById('ps-floor').value.trim();
+      if (!name || !floor) return;
+      state.addingPS = false;
+      addPowerStation(name, floor);
+    },
+    submitStation() {
+      const name = document.getElementById('st-name').value.trim();
+      const psSel = document.getElementById('st-ps');
+      const psId = psSel ? psSel.value : '';
+      if (!name || !psId) return;
+      state.addingStation = false;
+      addStation(name, psId);
+    },
+    openStation(id) { state.selectedStation = id; state.view = 'station'; render(); },
+    back() { state.view = 'dashboard'; render(); },
+    deleteStation(id) { deleteStation(id); },
+    deletePS(id) { deletePowerStation(id); },
+    toggle(stationId, idx) { toggleChecklistItem(stationId, idx); },
+    mark(stationId, status) { setStatus(stationId, status); },
+    log(stationId, type) {
+      const note = document.getElementById('log-note').value.trim();
+      if (!note) return;
+      addLog(stationId, note, type);
+    },
+    loadDemo() {
+      const mk = (n, floor) => ({ id: uid(), name: n, floor });
+      const ps1 = mk('PS-1', '1'), ps2 = mk('PS-2', '1'), ps3 = mk('PS-3', '2');
+      state.powerStations = [ps1, ps2, ps3];
+
+      const mkStation = (name, psId, doneCount, status, logs) => ({
+        id: uid(), name, powerStationId: psId,
+        checklist: DEFAULT_CHECKLIST.map((item, i) => ({ item, done: i < doneCount })),
+        logs, status
+      });
+
+      state.stations = [
+        mkStation('ST-101', ps1.id, 4, 'ok', [{ id: uid(), date: today(), type: 'completed', note: 'All checks passed, cameras calibrated.' }]),
+        mkStation('ST-102', ps1.id, 2, 'pending', [{ id: uid(), date: today(), type: 'completed', note: 'Sensor wiring done, still need camera calibration.' }]),
+        mkStation('ST-103', ps2.id, 1, 'issue', [{ id: uid(), date: today(), type: 'issue', note: 'Sensor not responding after wiring, needs replacement.' }]),
+        mkStation('ST-104', ps2.id, 0, 'pending', []),
+        mkStation('ST-105', ps2.id, 0, 'pending', []),
+        mkStation('ST-106', ps3.id, 4, 'ok', [{ id: uid(), date: today(), type: 'completed', note: 'Clean pass.' }])
+      ];
+      save(); render();
+    }
+  };
+
+  load();
+})();
+</script>
+</body></html>

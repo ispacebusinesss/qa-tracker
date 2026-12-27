@@ -480,6 +480,17 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 
   const DEFAULT_CHECKLIST = ['Camera calibration', 'Sensor wiring', 'Sensor function check', 'Misc station check'];
 
+  // --- trade-neutral labels -------------------------------------------------
+  const DEFAULT_SETTINGS = { unitLabel: 'Station', groupLabel: 'Power station', checklist: DEFAULT_CHECKLIST.slice() };
+
+  function unitLabel()  { return (state.settings && state.settings.unitLabel)  || 'Station'; }
+  function groupLabel() { return (state.settings && state.settings.groupLabel) || 'Power station'; }
+  function unitPlural() { const u = unitLabel(); return /s$/i.test(u) ? u : u + 's'; }
+  function activeChecklist() {
+    const c = state.settings && state.settings.checklist;
+    return (Array.isArray(c) && c.length) ? c : DEFAULT_CHECKLIST;
+  }
+
   // --- severity + corrective action vocabulary -------------------------------
   const SEVERITY = {
     conform:        { label: 'Conforming',       pill: 'pill-ok',      short: 'OK' },
@@ -592,6 +603,10 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     if (!state.view) state.view = 'dashboard';
     if (!state.checkins) state.checkins = [];
     if (!state.report) state.report = { company: '', inspector: '', role: '', signature: null, signedAt: null };
+    if (!state.settings) state.settings = { unitLabel: 'Station', groupLabel: 'Power station', checklist: DEFAULT_CHECKLIST.slice() };
+    if (!state.settings.unitLabel)  state.settings.unitLabel  = 'Station';
+    if (!state.settings.groupLabel) state.settings.groupLabel = 'Power station';
+    if (!Array.isArray(state.settings.checklist) || !state.settings.checklist.length) state.settings.checklist = DEFAULT_CHECKLIST.slice();
     handleQrParams();
     render();
   }
@@ -614,7 +629,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       let ps = state.powerStations.find(p => p.name.toLowerCase() === psName.toLowerCase());
       if (!ps) { ps = { id: uid(), name: psName, floor }; state.powerStations.push(ps); }
       st = { id: uid(), name: stationName, powerStationId: ps.id,
-             checklist: DEFAULT_CHECKLIST.map(item => ({ item, done: false })),
+             checklist: activeChecklist().map(item => ({ item, done: false })),
              logs: [], status: 'pending', lastCheckin: null };
       state.stations.push(st);
     }
@@ -637,7 +652,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   function addStation(name, powerStationId) {
     state.stations.push({
       id: uid(), name, powerStationId,
-      checklist: DEFAULT_CHECKLIST.map(item => ({ item, done: false })),
+      checklist: activeChecklist().map(item => ({ item, done: false })),
       logs: [], status: 'pending', lastCheckin: null
     });
     save(); render();
@@ -762,6 +777,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     if (state.view === 'dashboard') renderDashboard();
     else if (state.view === 'station') renderStation();
     else if (state.view === 'report') renderReport();
+    else if (state.view === 'settings') renderSettings();
     hydratePhotos();
   }
 
@@ -829,7 +845,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       y += 8;
     }
 
-    label('STATIONS');
+    label(unitPlural().toUpperCase());
     const colX = [M, M + 150, M + 330, M + 400, M + 470];
     doc.setFillColor(245, 245, 245); doc.rect(M, y - 9, 540, 14, 'F');
     doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
@@ -977,15 +993,15 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     // check-ins (proof of presence)
     if (checkins.length) {
       html += `<div class="card rpt-block"><div class="rpt-h">QR check-ins (${checkins.length})</div>
-        <table class="rpt-tbl"><tr><th style="width:90px;">Time</th><th>Station</th></tr>
+        <table class="rpt-tbl"><tr><th style="width:90px;">Time</th><th>${escapeHtml(unitLabel())}</th></tr>
         ${checkins.map(c => `<tr><td>${escapeHtml(c.time)}</td><td>${escapeHtml(c.stationName)}</td></tr>`).join('')}
         </table></div>`;
     }
 
     // station status
-    html += `<div class="card rpt-block"><div class="rpt-h">Stations</div>
+    html += `<div class="card rpt-block"><div class="rpt-h">${escapeHtml(unitPlural())}</div>
       <table class="rpt-tbl">
-        <tr><th>Station</th><th>Power station</th><th>Checks</th><th>Entries</th><th>Status</th></tr>
+        <tr><th>${escapeHtml(unitLabel())}</th><th>${escapeHtml(groupLabel())}</th><th>Checks</th><th>Entries</th><th>Status</th></tr>
         ${stations.map(st => {
           const done = (st.checklist || []).filter(c => c.done).length;
           const n = (st.logs || []).filter(l => ((l.timeISO ? l.timeISO.slice(0, 10) : l.date) === today())).length;
@@ -1093,6 +1109,45 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     cv.addEventListener('touchend', end);
   }
 
+  function renderSettings() {
+    const s = state.settings || DEFAULT_SETTINGS;
+    const opts = (arr) => arr.map(o => `<option value="${o}"></option>`).join('');
+    let html = `<h2 style="font-size:18px; font-weight:500; margin-bottom:4px;">Setup</h2>
+      <p class="muted" style="margin-bottom:1rem;">Rename the two levels to match how your job is organized. Only the words change, not your data.</p>
+      <div class="card">
+        <div style="margin-bottom:1rem;">
+          <label style="display:block; font-weight:500; margin-bottom:4px;">What do you call one location?</label>
+          <input id="set-unit" value="${escapeHtml(s.unitLabel || 'Station')}" list="unit-opts" />
+          <datalist id="unit-opts">${opts(['Station','Unit','Zone','Room','Panel','Area','Location','Asset','Apartment','Suite'])}</datalist>
+          <div class="muted" style="font-size:12px; margin-top:4px;">Station, Unit, Room, Panel, Zone, Area</div>
+        </div>
+        <div style="margin-bottom:1rem;">
+          <label style="display:block; font-weight:500; margin-bottom:4px;">What groups them together?</label>
+          <input id="set-group" value="${escapeHtml(s.groupLabel || 'Power station')}" list="group-opts" />
+          <datalist id="group-opts">${opts(['Power station','Building','Floor','Area','System','Site','Wing','Level','Zone'])}</datalist>
+          <div class="muted" style="font-size:12px; margin-top:4px;">Building, Floor, System, Site, Zone</div>
+        </div>
+        <div style="margin-bottom:1rem;">
+          <label style="display:block; font-weight:500; margin-bottom:4px;">Checklist for a new ${escapeHtml(unitLabel().toLowerCase())}</label>
+          <textarea id="set-checklist" rows="6" style="width:100%; font-family:inherit; box-sizing:border-box;">${escapeHtml((s.checklist || DEFAULT_CHECKLIST).join('\n'))}</textarea>
+          <div class="muted" style="font-size:12px; margin-top:4px;">One item per line. Applies to locations you add from here on. Existing ones keep their current items.</div>
+        </div>
+        <button class="btn btn-primary" onclick="app.saveSettings()">Save</button>
+        <button class="btn" onclick="app.backToDashboard()">Back</button>
+      </div>`;
+    root.innerHTML = html;
+  }
+
+  function saveSettingsForm() {
+    const u = ((document.getElementById('set-unit') || {}).value || '').trim() || 'Station';
+    const g = ((document.getElementById('set-group') || {}).value || '').trim() || 'Power station';
+    const raw = ((document.getElementById('set-checklist') || {}).value || '');
+    const cl = raw.split('\n').map(x => x.trim()).filter(Boolean);
+    state.settings = { unitLabel: u, groupLabel: g, checklist: cl.length ? cl : DEFAULT_CHECKLIST.slice() };
+    state.view = 'dashboard';
+    save(); render();
+  }
+
   function renderDashboard() {
     const groups = {};
     state.powerStations.forEach(ps => { groups[ps.id] = { ps, stations: [] }; });
@@ -1114,7 +1169,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       }
     });
 
-    let html = '<h2 class="sr-only">Station QA tracker dashboard grouped by power station</h2>';
+    let html = `<h2 class="sr-only">QA tracker dashboard grouped by ${escapeHtml(groupLabel().toLowerCase())}</h2>`;
 
     if (needsAttention) {
       html += `<div class="card" style="background:var(--bg-warning,#fff8e1); border-color:transparent;">
@@ -1148,16 +1203,17 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     </div>`;
 
     html += `<div style="display:flex; gap:8px; margin-bottom:1.5rem;">
-      <button class="btn" onclick="app.showAddPS()">+ Power station</button>
-      <button class="btn" onclick="app.showAddStation()">+ Station</button>
+      <button class="btn" onclick="app.showAddPS()">+ ${escapeHtml(groupLabel())}</button>
+      <button class="btn" onclick="app.showAddStation()">+ ${escapeHtml(unitLabel())}</button>
       <button class="btn" onclick="app.loadDemo()">Load sample data</button>
+      <button class="btn" onclick="app.openSettings()">Setup</button>
       <button class="btn" onclick="app.openReport()">Report</button>
     </div>`;
 
     if (state.addingPS) {
       html += `<div class="card">
         <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <input id="ps-name" placeholder="Power station name (e.g. PS-3)" />
+          <input id="ps-name" placeholder="${escapeHtml(groupLabel())} name" />
           <input id="ps-floor" placeholder="Floor (e.g. 2)" style="max-width:100px;" />
         </div>
         <button class="btn btn-primary" onclick="app.submitPS()">Add</button>
@@ -1169,7 +1225,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const opts = state.powerStations.map(ps => `<option value="${ps.id}">${escapeHtml(ps.name)} (floor ${escapeHtml(ps.floor)})</option>`).join('');
       html += `<div class="card">
         <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <input id="st-name" placeholder="Station name (e.g. ST-142)" />
+          <input id="st-name" placeholder="${escapeHtml(unitLabel())} name" />
           <select id="st-ps">${opts || '<option value="">Add a power station first</option>'}</select>
         </div>
         <button class="btn btn-primary" onclick="app.submitStation()">Add</button>
@@ -1355,6 +1411,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     },
     openStation(id) { state.selectedStation = id; state.view = 'station'; render(); },
     openReport() { state.view = 'report'; render(); },
+    openSettings() { state.view = 'settings'; render(); },
+    saveSettings() { saveSettingsForm(); },
+    backToDashboard() { state.view = 'dashboard'; render(); },
     printReport() { window.print(); },
     async sendReport(btn) {
       const status = document.getElementById('send-status');

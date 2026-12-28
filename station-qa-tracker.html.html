@@ -483,6 +483,43 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   // --- trade-neutral labels -------------------------------------------------
   const DEFAULT_SETTINGS = { unitLabel: 'Station', groupLabel: 'Power station', checklist: DEFAULT_CHECKLIST.slice() };
 
+  const TRADE_PRESETS = {
+    'Electrical':         { unit: 'Panel',    group: 'Zone',     check: ['Panel schedule verified','Torque check recorded','Device test passed','Labeling complete','Grounding verified'] },
+    'Mechanical / HVAC':  { unit: 'Unit',     group: 'Building', check: ['Pressure test recorded','Hanger spacing verified','Insulation complete','Controls operational','Vibration check'] },
+    'Plumbing':           { unit: 'Fixture',  group: 'Floor',    check: ['Pressure test recorded','Slope verified','Support spacing checked','Insulation complete','Leak check'] },
+    'Concrete':           { unit: 'Pour',     group: 'Area',     check: ['Substrate temp recorded','Humidity recorded','Formwork verified','Finish approved','Cure plan set'] },
+    'Drywall / Finishes': { unit: 'Room',     group: 'Floor',    check: ['Substrate inspected','Moisture reading taken','Framing verified','Board hung','Finish level approved'] },
+    'Fire Protection':    { unit: 'Zone',     group: 'Level',    check: ['Hydrostatic test recorded','Head spacing verified','Pipe labeling complete','Valve access clear','Final inspection passed'] },
+    'General / Other':    { unit: 'Location', group: 'Area',     check: ['Work complete','Quality verified','Clean up done','Photos captured'] }
+  };
+
+  function shareLinkFor(cfg) {
+    const c = cfg || state.settings || DEFAULT_SETTINGS;
+    const q = new URLSearchParams();
+    q.set('unit', c.unitLabel || 'Station');
+    q.set('group', c.groupLabel || 'Power station');
+    q.set('check', (c.checklist || DEFAULT_CHECKLIST).join('|'));
+    return location.origin + location.pathname + '?' + q.toString();
+  }
+
+  function applyUrlSettings() {
+    try {
+      const q = new URLSearchParams(location.search);
+      const u = (q.get('unit') || '').trim();
+      const g = (q.get('group') || '').trim();
+      const c = (q.get('check') || q.get('checklist') || '').trim();
+      if (!u && !g && !c) return;
+      state.settings = state.settings || { unitLabel: 'Station', groupLabel: 'Power station', checklist: DEFAULT_CHECKLIST.slice() };
+      if (u) state.settings.unitLabel = u;
+      if (g) state.settings.groupLabel = g;
+      if (c) {
+        const items = c.split('|').map(x => x.trim()).filter(Boolean);
+        if (items.length) state.settings.checklist = items;
+      }
+      save();
+    } catch (e) {}
+  }
+
   function unitLabel()  { return (state.settings && state.settings.unitLabel)  || 'Station'; }
   function groupLabel() { return (state.settings && state.settings.groupLabel) || 'Power station'; }
   function unitPlural() { const u = unitLabel(); return /s$/i.test(u) ? u : u + 's'; }
@@ -607,6 +644,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     if (!state.settings.unitLabel)  state.settings.unitLabel  = 'Station';
     if (!state.settings.groupLabel) state.settings.groupLabel = 'Power station';
     if (!Array.isArray(state.settings.checklist) || !state.settings.checklist.length) state.settings.checklist = DEFAULT_CHECKLIST.slice();
+    applyUrlSettings();
     handleQrParams();
     render();
   }
@@ -1116,6 +1154,14 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       <p class="muted" style="margin-bottom:1rem;">Rename the two levels to match how your job is organized. Only the words change, not your data.</p>
       <div class="card">
         <div style="margin-bottom:1rem;">
+          <label style="display:block; font-weight:500; margin-bottom:4px;">Start from a trade</label>
+          <select id="set-preset" onchange="app.applyPreset(this.value)" style="width:100%;">
+            <option value="">Choose a trade (optional)</option>
+            ${Object.keys(TRADE_PRESETS).map(k => `<option value="${k}">${k}</option>`).join('')}
+          </select>
+          <div class="muted" style="font-size:12px; margin-top:4px;">Fills the fields below. You can edit anything after.</div>
+        </div>
+        <div style="margin-bottom:1rem;">
           <label style="display:block; font-weight:500; margin-bottom:4px;">What do you call one location?</label>
           <input id="set-unit" value="${escapeHtml(s.unitLabel || 'Station')}" list="unit-opts" />
           <datalist id="unit-opts">${opts(['Station','Unit','Zone','Room','Panel','Area','Location','Asset','Apartment','Suite'])}</datalist>
@@ -1134,6 +1180,12 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
         </div>
         <button class="btn btn-primary" onclick="app.saveSettings()">Save</button>
         <button class="btn" onclick="app.backToDashboard()">Back</button>
+      </div>
+      <div class="card" style="margin-top:1rem;">
+        <div style="font-weight:500; margin-bottom:4px;">Send this setup to someone</div>
+        <div class="muted" style="font-size:12px; margin-bottom:8px;">Whoever opens this link gets these words and this checklist already set. No setup step for them.</div>
+        <input id="share-link" readonly onclick="this.select()" value="${escapeHtml(shareLinkFor())}" style="width:100%; box-sizing:border-box; font-size:12px;" />
+        <div style="margin-top:8px;"><button class="btn" onclick="app.copyShareLink()">Copy link</button> <span id="copy-status" class="muted" style="font-size:12px;"></span></div>
       </div>`;
     root.innerHTML = html;
   }
@@ -1414,6 +1466,25 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     openSettings() { state.view = 'settings'; render(); },
     saveSettings() { saveSettingsForm(); },
     backToDashboard() { state.view = 'dashboard'; render(); },
+    applyPreset(name) {
+      const p = TRADE_PRESETS[name];
+      if (!p) return;
+      const u = document.getElementById('set-unit'), g = document.getElementById('set-group'), c = document.getElementById('set-checklist');
+      if (u) u.value = p.unit; if (g) g.value = p.group; if (c) c.value = p.check.join('\n');
+      const inp = document.getElementById('share-link');
+      if (inp) inp.value = shareLinkFor({ unitLabel: p.unit, groupLabel: p.group, checklist: p.check });
+    },
+    copyShareLink() {
+      const val = (id, d) => ((document.getElementById(id) || {}).value || '').trim() || d;
+      const cl = val('set-checklist', '').split('\n').map(x => x.trim()).filter(Boolean);
+      const link = shareLinkFor({ unitLabel: val('set-unit','Station'), groupLabel: val('set-group','Power station'), checklist: cl.length ? cl : DEFAULT_CHECKLIST });
+      const inp = document.getElementById('share-link');
+      if (inp) inp.value = link;
+      const st = document.getElementById('copy-status');
+      const done = () => { if (st) st.textContent = 'Copied'; };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, () => { try { inp.select(); document.execCommand('copy'); done(); } catch(e){} });
+      else { try { inp.select(); document.execCommand('copy'); done(); } catch(e){} }
+    },
     printReport() { window.print(); },
     async sendReport(btn) {
       const status = document.getElementById('send-status');

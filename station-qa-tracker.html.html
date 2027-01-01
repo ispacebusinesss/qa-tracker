@@ -639,6 +639,19 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     if (!state.settings.groupLabel) state.settings.groupLabel = 'Power station';
     if (!Array.isArray(state.settings.checklist) || !state.settings.checklist.length) state.settings.checklist = DEFAULT_CHECKLIST.slice();
     applyUrlSettings();
+    // Boards created by old builds used the hardcoded demo without marking it as an example.
+    // Flag that exact signature so it can be cleared in one tap instead of looking like real data.
+    try {
+      if (!state.isExample) {
+        const gnames = (state.powerStations || []).map(p => p.name).sort().join('|');
+        const unames = (state.stations || []).map(x => x.name).sort().join('|');
+        if (gnames === 'PS-1|PS-2|PS-3' && unames === 'ST-101|ST-102|ST-103|ST-104|ST-105|ST-106') {
+          state.isExample = true;
+          save();
+        }
+      }
+    } catch (e) {}
+
     handleQrParams();
     render();
   }
@@ -1178,6 +1191,11 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
         <button class="btn" onclick="app.backToDashboard()">Back</button>
       </div>
       <div class="card" style="margin-top:1rem;">
+        <div style="font-weight:500; margin-bottom:4px;">Start over</div>
+        <div class="muted" style="font-size:12px; margin-bottom:8px;">Removes every location and check-in on this device. This cannot be undone.</div>
+        <button class="btn" onclick="app.clearAll()">Clear everything</button>
+      </div>
+      <div class="card" style="margin-top:1rem;">
         <div style="font-weight:500; margin-bottom:4px;">Send this setup to someone</div>
         <div class="muted" style="font-size:12px; margin-bottom:8px;">Whoever opens this link gets these words and this checklist already set. No setup step for them.</div>
         <input id="share-link" readonly onclick="this.select()" value="${escapeHtml(shareLinkFor())}" style="width:100%; box-sizing:border-box; font-size:12px;" />
@@ -1229,7 +1247,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       </div>`;
     }
 
-    if (needsAttention) {
+    if (needsAttention && !state.isExample) {
       html += `<div class="card" style="background:var(--bg-warning,#fff8e1); border-color:transparent;">
         <div style="font-weight:500; font-size:14px; margin-bottom:2px;">⚡ Next up: ${escapeHtml(needsAttention.ps.name)} (floor ${escapeHtml(needsAttention.ps.floor)})</div>
         <div class="muted">${needsAttention.untouched} untouched · ${needsAttention.flagged} pending or flagged station${needsAttention.flagged === 1 ? '' : 's'}</div>
@@ -1623,6 +1641,19 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       state.isExample = false;
       state.addingPS = false;
       state.addingStation = false;
+      save(); render();
+    },
+    clearAll() {
+      const msg = 'Delete every location and check-in on this device? This cannot be undone.';
+      if (typeof confirm === 'function' && !confirm(msg)) return;
+      state.powerStations = [];
+      state.stations = [];
+      state.checkins = [];
+      state.isExample = false;
+      state.addingPS = false;
+      state.addingStation = false;
+      state.selectedStation = null;
+      state.view = 'dashboard';
       save(); render();
     }
   };

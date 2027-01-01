@@ -677,11 +677,13 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   }
 
   function addPowerStation(name, floor) {
+    if (state.isExample) { state.powerStations = []; state.stations = []; state.isExample = false; }
     state.powerStations.push({ id: uid(), name, floor });
     save(); render();
   }
 
   function addStation(name, powerStationId) {
+    if (state.isExample) { state.powerStations = []; state.stations = []; state.isExample = false; }
     state.stations.push({
       id: uid(), name, powerStationId,
       checklist: activeChecklist().map(item => ({ item, done: false })),
@@ -1217,6 +1219,16 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 
     let html = `<h2 class="sr-only">QA tracker dashboard grouped by ${escapeHtml(groupLabel().toLowerCase())}</h2>`;
 
+    if (state.isExample) {
+      html += `<div class="card" style="background:var(--bg-warning,#fff8e1); border-color:transparent; display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap;">
+        <div>
+          <div style="font-weight:600; font-size:14px;">This is an example board</div>
+          <div class="muted" style="font-size:12px;">None of it is yours. Clear it whenever you're ready.</div>
+        </div>
+        <button class="btn" onclick="app.clearExample()" style="white-space:nowrap;">Start my own board</button>
+      </div>`;
+    }
+
     if (needsAttention) {
       html += `<div class="card" style="background:var(--bg-warning,#fff8e1); border-color:transparent;">
         <div style="font-weight:500; font-size:14px; margin-bottom:2px;">⚡ Next up: ${escapeHtml(needsAttention.ps.name)} (floor ${escapeHtml(needsAttention.ps.floor)})</div>
@@ -1248,10 +1260,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       </div>
     </div>`;
 
-    html += `<div style="display:flex; gap:8px; margin-bottom:1.5rem;">
-      <button class="btn" onclick="app.showAddPS()">+ ${escapeHtml(groupLabel())}</button>
-      <button class="btn" onclick="app.showAddStation()">+ ${escapeHtml(unitLabel())}</button>
-      <button class="btn" onclick="app.loadDemo()">Load sample data</button>
+    html += `<div style="display:flex; gap:8px; margin-bottom:1.5rem; flex-wrap:wrap;">
+      ${state.isExample ? '' : `<button class="btn" onclick="app.showAddPS()">+ ${escapeHtml(groupLabel())}</button>
+      <button class="btn" onclick="app.showAddStation()">+ ${escapeHtml(unitLabel())}</button>`}
       <button class="btn" onclick="app.openSettings()">Setup</button>
       <button class="btn" onclick="app.openReport()">Report</button>
     </div>`;
@@ -1281,7 +1292,15 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
 
     const psIds = Object.keys(groups);
     if (psIds.length === 0) {
-      html += `<p class="muted">No power stations yet. Add one to start tracking.</p>`;
+      html += `<div class="card" style="text-align:center; padding:1.75rem 1rem;">
+        <div style="font-size:17px; font-weight:600; margin-bottom:6px;">Let's set up your board</div>
+        <div class="muted" style="max-width:40ch; margin:0 auto 1.25rem;">Start with a ${escapeHtml(groupLabel().toLowerCase())}. You can add the rest as you go.</div>
+        <button class="btn btn-primary" onclick="app.showAddPS()" style="font-size:15px; padding:12px 22px;">+ Add my first ${escapeHtml(groupLabel().toLowerCase())}</button>
+        <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border);">
+          <div class="muted" style="font-size:12px; margin-bottom:8px;">Just want to look around first?</div>
+          <button class="btn" onclick="app.loadExample()">Show me an example board</button>
+        </div>
+      </div>`;
     }
 
     psIds.forEach(id => {
@@ -1564,34 +1583,46 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       d.severity = type === 'issue' ? 'nonconformance' : 'conform';
       addObservation(stationId);
     },
-    loadDemo() {
+    loadExample() {
+      const g = groupLabel(), u = unitLabel();
       const mk = (n, floor) => ({ id: uid(), name: n, floor });
-      const ps1 = mk('PS-1', '1'), ps2 = mk('PS-2', '1'), ps3 = mk('PS-3', '2');
-      state.powerStations = [ps1, ps2, ps3];
+      const g1 = mk(g + ' 1', '1'), g2 = mk(g + ' 2', '1'), g3 = mk(g + ' 3', '2');
+      state.powerStations = [g1, g2, g3];
 
-      const at = (h, m) => {
-        const dt = new Date(); dt.setHours(h, m, 0, 0); return dt.toISOString();
-      };
+      const at = (h, m) => { const dt = new Date(); dt.setHours(h, m, 0, 0); return dt.toISOString(); };
       const mkLog = (h, m, severity, note, corrective) => ({
         id: uid(), date: today(), timeISO: at(h, m), severity,
         corrective: corrective || '', note,
         type: severity === 'conform' ? 'completed' : 'issue', photoIds: []
       });
 
-      const mkStation = (name, psId, doneCount, status, logs) => ({
-        id: uid(), name, powerStationId: psId,
-        checklist: DEFAULT_CHECKLIST.map((item, i) => ({ item, done: i < doneCount })),
-        logs, status
-      });
+      const list = activeChecklist();
+      const mkStation = (name, psId, ratio, status, logs) => {
+        const done = Math.round(ratio * list.length);
+        return {
+          id: uid(), name, powerStationId: psId,
+          checklist: list.map((item, i) => ({ item, done: i < done })),
+          logs, status
+        };
+      };
 
       state.stations = [
-        mkStation('ST-101', ps1.id, 4, 'ok', [mkLog(9, 12, 'conform', 'All checks passed, cameras calibrated.')]),
-        mkStation('ST-102', ps1.id, 2, 'pending', [mkLog(9, 40, 'conform', 'Sensor wiring done, still need camera calibration.')]),
-        mkStation('ST-103', ps2.id, 1, 'issue', [mkLog(10, 5, 'critical', 'Sensor not responding after wiring, needs replacement.', 'C3')]),
-        mkStation('ST-104', ps2.id, 0, 'pending', []),
-        mkStation('ST-105', ps2.id, 0, 'pending', []),
-        mkStation('ST-106', ps3.id, 4, 'ok', [mkLog(11, 20, 'conform', 'Clean pass.')])
+        mkStation(u + ' 101', g1.id, 1,   'ok',      [mkLog(9, 12, 'conform', 'All checks passed. Ready for sign-off.')]),
+        mkStation(u + ' 102', g1.id, 0.5, 'pending', [mkLog(9, 40, 'conform', 'Started this morning. A couple of items still open.')]),
+        mkStation(u + ' 103', g2.id, 0.2, 'issue',   [mkLog(10, 5, 'critical', 'Failed check. Needs rework before it can be signed off.', 'C3')]),
+        mkStation(u + ' 104', g2.id, 0,   'pending', []),
+        mkStation(u + ' 105', g2.id, 0,   'pending', []),
+        mkStation(u + ' 106', g3.id, 1,   'ok',      [mkLog(11, 20, 'conform', 'Clean pass. No issues found.')])
       ];
+      state.isExample = true;
+      save(); render();
+    },
+    clearExample() {
+      state.powerStations = [];
+      state.stations = [];
+      state.isExample = false;
+      state.addingPS = false;
+      state.addingStation = false;
       save(); render();
     }
   };
